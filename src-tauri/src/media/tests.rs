@@ -1,5 +1,5 @@
 // Copyright (c) 2026 The Billy Company
-use super::{MediaFile, MediaServer};
+use super::{MediaFile, MediaServer, Resource, preview_url};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
@@ -12,6 +12,7 @@ use tokio::{
 };
 
 const TOKEN: &str = "53ae5355-431c-46b8-8306-8ced6501ff09";
+const PREVIEW_TOKEN: &str = "3160089a-4b99-410c-a9f3-4f5d36f44f8e";
 const VIDEO_PATH: &str = "videos%2Fspace%20%23%20%E9%9B%AA.MP4";
 const APP_ORIGIN: &str = "tauri://localhost";
 
@@ -35,10 +36,14 @@ impl Workspace {
 
     fn serve(&self) -> MediaServer {
         let root = self.root.clone();
-        MediaServer::start(APP_ORIGIN, move |window, token, file| {
+        MediaServer::start(APP_ORIGIN, move |kind, window, token, file| {
             let root = root.clone();
             async move {
-                if window != "workspace-1" || token != TOKEN {
+                let expected = match kind {
+                    Resource::Media => TOKEN,
+                    Resource::Preview => PREVIEW_TOKEN,
+                };
+                if window != "workspace-1" || token != expected {
                     return Err("Media authorization expired.".into());
                 }
                 let mime = if file.ends_with(".png") {
@@ -47,6 +52,12 @@ impl Workspace {
                     "image/svg+xml"
                 } else if file.ends_with(".MP4") {
                     "video/mp4"
+                } else if file == "videos/demo.htm" {
+                    "text/html"
+                } else if file.ends_with(".js") || file.ends_with(".mjs") {
+                    "text/javascript"
+                } else if file.ends_with(".css") {
+                    "text/css"
                 } else {
                     return Err("Unsupported media.".into());
                 };
@@ -79,16 +90,24 @@ impl Response {
 }
 
 async fn request(server: &MediaServer, method: &str, route: &str, headers: &str) -> Response {
+    request_path(server, method, &format!("/media/{route}"), headers).await
+}
+
+async fn request_path(server: &MediaServer, method: &str, path: &str, headers: &str) -> Response {
     timeout(Duration::from_secs(5), async {
         let authority = server.origin().strip_prefix("http://").unwrap();
         let mut socket = TcpStream::connect(authority).await.unwrap();
         let request = format!(
-            "{method} /media/{route} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n{headers}\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n{headers}\r\n"
         );
         socket.write_all(request.as_bytes()).await.unwrap();
         let mut reply = Vec::new();
         socket.read_to_end(&mut reply).await.unwrap();
-        let body_start = reply.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
+        let body_start = reply
+            .windows(4)
+            .position(|part| part == b"\r\n\r\n")
+            .unwrap()
+            + 4;
         Response {
             body: reply.split_off(body_start),
             headers: String::from_utf8(reply).unwrap(),
@@ -96,6 +115,131 @@ async fn request(server: &MediaServer, method: &str, route: &str, headers: &str)
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn preview_serves_only_the_sandboxed_frame_and_window_scoped_assets() {
+    let workspace = Workspace::new();
+    std::fs::write(workspace.root.join("videos/demo.htm"), "private HTML").unwrap();
+    std::fs::write(
+        workspace.root.join("videos/space # 雪.mjs"),
+        "export default 42",
+    )
+    .unwrap();
+    std::fs::write(workspace.root.join("style.css"), "body {}").unwrap();
+    let server = workspace.serve();
+    let base = format!("/preview/workspace-1/{PREVIEW_TOKEN}");
+    let frame_path = format!("{base}/videos/demo.htm");
+    let frame = request_path(&server, "GET", &frame_path, "").await;
+    assert!(frame.has_status(200), "{}", frame.headers);
+    assert_eq!(
+        frame.body,
+        include_bytes!("../../../app/renderer/editor/html/frame.html")
+    );
+    assert!(
+        frame
+            .headers
+            .contains("content-type: text/html; charset=utf-8")
+    );
+    assert!(
+        frame
+            .headers
+            .contains("content-security-policy: sandbox allow-scripts; default-src 'none'")
+    );
+    assert!(
+        frame
+            .headers
+            .contains(&format!("connect-src {} https:", server.origin()))
+    );
+    assert!(!frame.headers.contains("allow-same-origin"));
+    assert!(frame.headers.contains("referrer-policy: no-referrer"));
+    let head = request_path(&server, "HEAD", &frame_path, "").await;
+    assert!(head.has_status(200));
+    assert!(head.body.is_empty());
+
+    let module = format!("{base}/videos/space%20%23%20%E9%9B%AA.mjs?v=2");
+    let script = request_path(&server, "GET", &module, "Origin: null\r\n").await;
+    assert!(script.has_status(200), "{}", script.headers);
+    assert_eq!(script.body, b"export default 42");
+    assert!(script.headers.contains("content-type: text/javascript"));
+    assert!(script.headers.contains("access-control-allow-origin: null"));
+    assert!(script.headers.contains("cache-control: no-store"));
+    let style = request_path(
+        &server,
+        "GET",
+        &format!("{base}/style.css"),
+        "Origin: tauri://localhost\r\n",
+    )
+    .await;
+    assert!(style.has_status(200));
+    assert!(style.headers.contains("content-type: text/css"));
+    assert!(
+        style
+            .headers
+            .contains("access-control-allow-origin: tauri://localhost")
+    );
+    assert!(
+        request_path(&server, "GET", &module, "Origin: https://example.org\r\n")
+            .await
+            .has_status(403)
+    );
+    assert!(
+        request(&server, "GET", &route("style.css"), "")
+            .await
+            .has_status(403)
+    );
+    assert!(
+        request(&server, "GET", &route("normal.png"), "Origin: null\r\n")
+            .await
+            .has_status(403)
+    );
+    for invalid in [
+        frame_path.replace("demo.htm", "another.htm"),
+        frame_path.replace("workspace-1", "workspace-2"),
+        frame_path.replace(PREVIEW_TOKEN, TOKEN),
+        format!("{base}/%2e%2e/secret.js"),
+    ] {
+        assert!(
+            request_path(&server, "GET", &invalid, "")
+                .await
+                .has_status(403),
+            "{invalid}"
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(workspace.root.join("videos"), workspace.root.join("alias"))
+            .unwrap();
+        assert!(
+            request_path(&server, "GET", &module.replace("/videos/", "/alias/"), "")
+                .await
+                .has_status(403)
+        );
+    }
+}
+
+#[test]
+fn preview_navigation_requires_the_exact_server_window_and_html_path() {
+    let origin = "http://127.0.0.1:4040";
+    let valid = format!("{origin}/preview/workspace-1/{PREVIEW_TOKEN}/web/demo.HTML");
+    assert!(preview_url(origin, "workspace-1", &valid.parse().unwrap()));
+    assert!(preview_url(
+        origin,
+        "workspace-1",
+        &format!("{valid}#section").parse().unwrap()
+    ));
+    for invalid in [
+        valid.replace(":4040", ":40400"),
+        valid.replace("workspace-1", "workspace-11"),
+        valid.replace("preview", "media"),
+        valid.replace(PREVIEW_TOKEN, "fake"),
+        valid.replace(".HTML", ".js"),
+    ] {
+        assert!(
+            !preview_url(origin, "workspace-1", &invalid.parse().unwrap()),
+            "{invalid}"
+        );
+    }
 }
 
 fn route(file: &str) -> String {

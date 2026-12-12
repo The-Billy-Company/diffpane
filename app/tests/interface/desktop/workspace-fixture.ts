@@ -32,7 +32,13 @@ function identity(filename: string) {
   return `${dev}:${ino}`
 }
 
-export async function openWorkspace(root: string, profile: string, target: string, pageError: (error: Error) => void) {
+export async function openWorkspace(
+  root: string,
+  profile: string,
+  target: string,
+  pageError: (error: Error) => void,
+  mediaOrigin = 'http://127.0.0.1:1',
+) {
   const assets = await preview({
     configFile: path.join(root, 'vite.config.ts'),
     preview: { host: '127.0.0.1', port: 0 },
@@ -171,7 +177,7 @@ export async function openWorkspace(root: string, profile: string, target: strin
       profilePath: profile,
       logsPath: path.join(profile, 'logs'),
       targets: [target],
-      mediaOrigin: 'http://127.0.0.1:1',
+      mediaOrigin,
       isPackaged: false,
     })
     const label = await Promise.race([
@@ -182,12 +188,15 @@ export async function openWorkspace(root: string, profile: string, target: strin
     ])
     const page = await browser.newPage({ viewport: { width: 1400, height: 960 } })
     page.on('pageerror', pageError)
-    await page.exposeFunction(
+    await page.exposeBinding(
       'fixtureDesktopInvoke',
-      (method: string, channel: string, args: unknown[], undefinedArgs: number[]) =>
-        request(method === 'desktop_invoke' ? 'invoke' : 'send', label, channel, args, undefinedArgs),
+      ({ frame }, method: string, channel: string, args: unknown[], undefinedArgs: number[]) => {
+        assert.equal(frame, page.mainFrame(), 'Only the workspace can call the desktop bridge')
+        return request(method === 'desktop_invoke' ? 'invoke' : 'send', label, channel, args, undefinedArgs)
+      },
     )
     await page.addInitScript(() => {
+      if (window !== window.top) return
       type Callback = (payload: { message: DesktopEvent; index: number }) => void
       const callbacks = new Map<number, Callback>()
       let nextCallback = 0
@@ -223,7 +232,7 @@ export async function openWorkspace(root: string, profile: string, target: strin
     const url = assets.resolvedUrls?.local[0]
     assert.ok(url)
     await page.goto(url)
-    return { page, close }
+    return { page, request, close }
   } catch (error) {
     await close()
     throw error

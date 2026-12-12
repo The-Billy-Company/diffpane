@@ -18,3 +18,5 @@ These suites exercise the workspace behaviors users encounter while reading, fin
 Run `pnpm test app/tests/interface` from the repository root.
 
 After building the renderer, run `node app/tests/interface/desktop/optional-git.integration.ts` for the WebKit smoke test that opens a plain folder and a standalone file, edits and searches their contents, and checks that Git controls stay hidden.
+
+Run `node app/tests/interface/desktop/html-preview.integration.ts` after the build to check HTML updates during rapid writes and slow imports in WebKit. The test uses the workspace service and file watcher, with Playwright serving the native HTTP responses.

@@ -10,6 +10,7 @@ import 'monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQu
 // oxlint-disable-next-line import/default -- Vite generates the worker constructor for ?worker imports.
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
 import { colorHex } from '../../../shared/appearance/palette.ts'
+import { isHtml } from '../../../shared/documents/html-preview.ts'
 import { mediaType } from '../../../shared/documents/media-types.ts'
 import { fileMenuLabels, isFileMenuAction } from '../../../shared/preferences/file-menu.ts'
 import { workspaceFolderLabel } from '../../../shared/preferences/saved-workspaces.ts'
@@ -32,6 +33,7 @@ import { showDocumentPreview } from '../../editor/documents/document-preview.ts'
 import { createDocumentProcessor } from '../../editor/documents/document-runtime.ts'
 import { editorThemeName } from '../../editor/highlighting/editor-themes.ts'
 import { configureSyntax } from '../../editor/highlighting/syntax.ts'
+import { showHtmlPreview } from '../../editor/html/html-preview.ts'
 import { createLanguageFeatures } from '../../editor/languages/languages.js'
 import { isMarkdown } from '../../editor/markdown/markdown-paths.ts'
 import { recolorMarkdownPreviews, showMarkdownPreview } from '../../editor/markdown/markdown-preview.ts'
@@ -141,12 +143,14 @@ import { createWorkspaceSwitcher } from './workspace-switcher.ts'
  * @property {{type: string, url: string} | null} [currentMedia]
  * @property {boolean} [previewRaw]
  * @property {ReturnType<typeof showDocumentPreview> | null} [mediaPreview]
+ * @property {ReturnType<typeof showHtmlPreview> | null} [htmlPreview]
+ * @property {{x: number, y: number, anchor?: string}} [htmlPosition]
  * @property {ReturnType<typeof showMarkdownPreview> | null} [markdownPreview]
- * @property {string | null} [markdownAnchor]
+ * @property {string | null} [previewAnchor]
  * @property {string} [markdownText]
  * @property {number} [markdownScroll]
  * @property {number[]} [markdownDiagramHeights]
- * @property {boolean} [markdownSource]
+ * @property {boolean} [showSource]
  * @property {boolean} [applyingDocument]
  * @property {boolean} [restoreErrorFocus]
  * @property {boolean} [focusOnLoad]
@@ -1012,7 +1016,7 @@ async function mutateFile(operation, replay) {
             compare: affected?.comparing,
             comparison: affected?.comparison,
             review: affected?.reviewComparison ?? false,
-            source: affected?.markdownSource,
+            source: affected?.showSource,
           },
         )
         return
@@ -1080,7 +1084,7 @@ const navigator = createNavigator(ui.navigator, api, openFile, {
   onFolder: () => openTarget('folder'),
   onOutline: list => {
     const card = openedFile ? cards.get(openedFile.path) : undefined
-    if (card?.markdownPreview) showMarkdownOutline(card, list)
+    if (card?.markdownPreview || card?.htmlPreview) showReadingOutline(card, list)
     else if (card?.editor) runTask('Load file outline', () => showSymbols(card, list))
     else if (card?.documentFailed) list.textContent = 'Symbols unavailable'
     else if (!card) list.textContent = 'Open a file to see its outline'
@@ -1473,6 +1477,11 @@ function rememberView(pathname, state) {
   }
 }
 
+/** @param {string} path */
+function readingFormat(path) {
+  return isMarkdown(path) ? 'Markdown' : isHtml(path) ? 'HTML' : null
+}
+
 /** @param {OpenFile} file @param {OpenOptions} [options] */
 async function openFile(
   file,
@@ -1535,12 +1544,12 @@ async function openFile(
       current.pendingMatch = null
       current.modeVersion = (current.modeVersion ?? 0) + 1
       const comparing = anchor.side === 'head'
-      const markdownSource = comparing || anchor.line !== null
+      const showSource = comparing || anchor.line !== null
       const modeChanged =
         current.comparing !== comparing ||
         current.reviewComparison === true ||
-        (isMarkdown(file.path) && Boolean(current.markdownSource) !== markdownSource)
-      current.markdownSource = markdownSource
+        (readingFormat(file.path) !== null && Boolean(current.showSource) !== showSource)
+      current.showSource = showSource
       current.comparing = comparing
       if (current.reviewComparison && comparing && current.diffEditor) {
         current.reviewFocus.detach()
@@ -1563,8 +1572,8 @@ async function openFile(
     } else if (match) {
       current.pendingMatch = match
       current.modeVersion = (current.modeVersion ?? 0) + 1
-      const modeChanged = current.comparing || (isMarkdown(file.path) && !current.markdownSource)
-      current.markdownSource = true
+      const modeChanged = current.comparing || (readingFormat(file.path) !== null && !current.showSource)
+      current.showSource = true
       current.comparing = false
       current.reviewComparison = false
       setDocumentComparison(current, 'head')
@@ -1576,8 +1585,10 @@ async function openFile(
         scheduleDocument()
       }
       syncReviewState()
-    } else if (ideaLink && file.anchor && isMarkdown(file.path) && !current.markdownSource) {
-      current.markdownAnchor = file.anchor
+    } else if (file.anchor && current.htmlPreview) {
+      current.htmlPreview.scrollToAnchor(file.anchor)
+    } else if (ideaLink && file.anchor && isMarkdown(file.path) && !current.showSource) {
+      current.previewAnchor = file.anchor
       if (current.markdownPreview && current.markdownText === current.document?.after) renderCurrentDocument(current)
     }
     return true
@@ -1595,15 +1606,15 @@ async function openFile(
     card.focusOnLoad = true
     ui.workbench.focus({ preventScroll: true })
   }
-  card.markdownAnchor = file.anchor ?? null
+  card.previewAnchor = file.anchor ?? null
   const anchorLine = anchor?.line
-  card.markdownSource = source || compare || Boolean(match) || (anchorLine !== null && anchorLine !== undefined)
+  card.showSource = source || compare || Boolean(match) || (anchorLine !== null && anchorLine !== undefined)
   card.pendingMatch = match
   card.pendingReviewAnchor = anchor
   card.anchorFromIdea = ideaLink
   if (anchor?.side === 'head') {
     card.comparing = true
-    card.markdownSource = true
+    card.showSource = true
   }
   card.viewState = savedViews.get(file.path) ?? null
   cards.set(file.path, card)
@@ -1713,17 +1724,23 @@ async function showSymbols(card, list = card.element.querySelector('.symbol-list
 }
 
 /** @param {Card} card @param {Element} list */
-function showMarkdownOutline(card, list) {
-  const headings = [
-    ...card.host.querySelectorAll(
-      '.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6',
-    ),
-  ]
+function showReadingOutline(card, list) {
+  const headings =
+    card.htmlPreview?.outline() ??
+    [
+      ...card.host.querySelectorAll(
+        '.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6',
+      ),
+    ].map(heading => ({
+      title: heading.textContent.replace(/#$/, ''),
+      level: Number(heading.tagName.slice(1)),
+      reveal: () => heading.scrollIntoView({ block: 'start' }),
+    }))
   const buttons = headings.map(heading => {
-    const button = documentNode('button', 'symbol-item', heading.textContent.replace(/#$/, ''))
+    const button = documentNode('button', 'symbol-item', heading.title)
     button.type = 'button'
-    button.style.paddingLeft = `${12 + (Number(heading.tagName.slice(1)) - 1) * 12}px`
-    button.addEventListener('click', () => heading.scrollIntoView({ block: 'start' }))
+    button.style.paddingLeft = `${12 + (heading.level - 1) * 12}px`
+    button.addEventListener('click', heading.reveal)
     return button
   })
   list.replaceChildren(
@@ -1949,25 +1966,26 @@ function createCard(file, openedAt) {
   requireElement(element, '.diff-toggle', HTMLButtonElement).addEventListener('click', () =>
     runTask('Switch file comparison', () => toggleDiff(card)),
   )
-  if (isMarkdown(file.path)) {
-    const modes = documentNode('div', 'markdown-toggle', '')
+  const format = readingFormat(file.path)
+  if (format) {
+    const modes = documentNode('div', 'reading-toggle', '')
     modes.setAttribute('role', 'group')
-    modes.setAttribute('aria-label', 'Markdown view')
+    modes.setAttribute('aria-label', `${format} view`)
     /** @type {[string, boolean][]} */
-    const markdownModes = [
+    const readingModes = [
       ['Preview', false],
       ['Source', true],
     ]
-    for (const [label, source] of markdownModes) {
+    for (const [label, source] of readingModes) {
       const button = documentNode('button', '', label)
       button.type = 'button'
       button.disabled = true
       button.setAttribute('aria-pressed', String(!source))
       button.addEventListener('click', () => {
-        runTask('Switch Markdown view', () =>
+        runTask(`Switch ${format} view`, () =>
           changeDocumentMode(card, () => {
-            if (Boolean(card.markdownSource) === source) return false
-            card.markdownSource = source
+            if (Boolean(card.showSource) === source) return false
+            card.showSource = source
             card.pendingMatch = null
             card.pendingReviewAnchor = null
             if (!source) {
@@ -2029,7 +2047,7 @@ function populateFileActions(card, popover, trigger) {
 
   const comparisonAction = canToggleDiff(card) ? fileComparisonActionLabel(card) : null
   const outline = requireElement(card.element, '.symbol-outline', HTMLDetailsElement)
-  const markdown = card.element.querySelector('.markdown-toggle:not([hidden]) button[aria-pressed="false"]:enabled')
+  const readingMode = card.element.querySelector('.reading-toggle:not([hidden]) button[aria-pressed="false"]:enabled')
   if (card.comparing && comparisonAction) {
     const add = group('Comparison')
     add(comparisonAction, () => toggleDiff(card))
@@ -2069,11 +2087,12 @@ function populateFileActions(card, popover, trigger) {
     if (!card.nextChange.hidden && !card.nextChange.disabled) add('Next change in file', () => card.nextChange.click())
   }
 
-  if (markdown instanceof HTMLButtonElement || (!card.comparing && comparisonAction)) {
+  if (readingMode instanceof HTMLButtonElement || (!card.comparing && comparisonAction)) {
     const add = group('View')
-    if (markdown instanceof HTMLButtonElement) {
-      const label = markdown.textContent === 'Source' ? 'Show Markdown source' : 'Show Markdown preview'
-      add(label, () => markdown.click())
+    if (readingMode instanceof HTMLButtonElement) {
+      const format = readingFormat(card.file.path)
+      const label = readingMode.textContent === 'Source' ? `Show ${format} source` : `Show ${format} preview`
+      add(label, () => readingMode.click())
     }
     if (!card.comparing && comparisonAction) add(comparisonAction, () => toggleDiff(card))
   }
@@ -2321,7 +2340,7 @@ function clearDocumentFailure(card) {
 /** @param {Card} card @param {unknown} cause */
 function showDocumentFailure(card, cause) {
   card.documentFailed = true
-  const hasView = Boolean(card.editor ?? card.mediaPreview ?? card.markdownPreview)
+  const hasView = Boolean(card.editor ?? card.mediaPreview ?? card.markdownPreview ?? card.htmlPreview)
   const error = reportError(cause, { operation: 'Load file', silent: true })
   if (!hasView) {
     if (!card.errorBoundary?.isConnected) card.host.replaceChildren()
@@ -2388,6 +2407,37 @@ function editorOptions(card) {
   }
 }
 
+/** @param {Card} card @param {string} text @param {AbortSignal} signal */
+async function renderHtml(card, text, signal) {
+  if (card.htmlPreview) {
+    card.htmlPreview.update(text, Boolean(card.documentFailed))
+    return
+  }
+  const url = await api.htmlPreview(card.file.path)
+  const close = () => runTask('Close HTML preview', () => api.closeHtmlPreview(url), { silent: true })
+  if (signal.aborted) return close()
+  const position = (card.htmlPosition ??= { x: 0, y: 0 })
+  position.anchor = card.previewAnchor ?? undefined
+  card.previewAnchor = null
+  card.htmlPreview = showHtmlPreview(card.host, text, {
+    url,
+    position,
+    close,
+    onChange: api.onHtmlPreviewChange,
+    onOutline() {
+      const outline = ui.navigator.querySelector('.navigator-outline .symbol-list')
+      if (outline) showReadingOutline(card, outline)
+    },
+    onFailure(error, hasPage) {
+      if (!hasPage) {
+        card.htmlPreview?.dispose()
+        card.htmlPreview = null
+      }
+      showDocumentFailure(card, error)
+    },
+  })
+}
+
 /**
  * @param {Card} card
  * @param {WorkspaceDocument} document
@@ -2407,9 +2457,10 @@ function renderDocument(card, document, wipeState) {
         Boolean(card.file.index?.trim()) ||
         Boolean(card.file.worktree?.trim())),
   )
-  const reading = !preview && isMarkdown(card.file.path) && !card.markdownSource
+  const format = !preview && !card.showSource ? readingFormat(card.file.path) : null
+  const reading = format !== null
   const text = document.after
-  const previousMarkdown = reading && text === card.markdownText ? card.markdownPreview : null
+  const previousMarkdown = format === 'Markdown' && text === card.markdownText ? card.markdownPreview : null
   card.note.textContent = preview
     ? ''
     : document.note?.length
@@ -2422,9 +2473,9 @@ function renderDocument(card, document, wipeState) {
   card.note.hidden = !card.note.textContent
   card.documentWork?.abort()
   if (previousMarkdown) {
-    if (card.markdownAnchor) {
-      previousMarkdown.scrollToAnchor(card.markdownAnchor)
-      card.markdownAnchor = null
+    if (card.previewAnchor) {
+      previousMarkdown.scrollToAnchor(card.previewAnchor)
+      card.previewAnchor = null
     }
     revealReviewAnchor(card)
     return undefined
@@ -2432,11 +2483,15 @@ function renderDocument(card, document, wipeState) {
   const { signal } = (card.documentWork = new AbortController())
   card.mediaPreview?.dispose()
   card.mediaPreview = null
-  if (!reading) {
+  if (format !== 'HTML') {
+    card.htmlPreview?.dispose()
+    card.htmlPreview = null
+  }
+  if (format !== 'Markdown') {
     card.markdownPreview?.dispose()
     card.markdownPreview = null
   }
-  const modes = card.element.querySelector('.markdown-toggle')
+  const modes = card.element.querySelector('.reading-toggle')
   if (modes instanceof HTMLElement) {
     modes.hidden = Boolean(preview)
     for (const button of modes.querySelectorAll('button')) {
@@ -2459,7 +2514,7 @@ function renderDocument(card, document, wipeState) {
   baselineBadge.hidden = !card.comparing
   baselineBadge.textContent = baselineText
   card.element.dataset.diff = String(card.comparing)
-  card.element.dataset.view = preview ? 'document' : reading ? 'markdown' : 'source'
+  card.element.dataset.view = preview ? 'document' : (format?.toLowerCase() ?? 'source')
   const { bar, changeMap } = card.reviewFocus
   const inReview = Boolean(card.reviewComparison)
   card.element.toggleAttribute('data-review-comparison', inReview)
@@ -2512,8 +2567,13 @@ function renderDocument(card, document, wipeState) {
     releaseEditor(card)
     howmany?.clearFile(card)
     setSaveLabel('Read only')
-    card.language.textContent = 'Markdown'
+    card.language.textContent = format
     card.textBytes = text.length * 2
+    if (format === 'HTML') {
+      card.lines.textContent = `${document.lineCount.toLocaleString()} ${document.lineCount === 1 ? 'line' : 'lines'}`
+      revealReviewAnchor(card)
+      return renderHtml(card, text, signal)
+    }
     return documentProcessor.run({ kind: 'markdown', source: text }, signal).then(result => {
       if (result?.kind !== 'markdown' || signal.aborted) return undefined
       const { markdown } = result
@@ -2525,7 +2585,7 @@ function renderDocument(card, document, wipeState) {
         filename: card.file.path,
         scrollTop: card.markdownScroll,
         diagramHeights: (card.markdownDiagramHeights ??= []),
-        anchor: card.markdownAnchor ?? undefined,
+        anchor: card.previewAnchor ?? undefined,
         onScroll: top => {
           card.markdownScroll = top
         },
@@ -2534,10 +2594,10 @@ function renderDocument(card, document, wipeState) {
         onOpenFile: openFile,
         colorize: colorizeMarkdown,
       })
-      card.markdownAnchor = null
+      card.previewAnchor = null
       card.markdownText = text
       const outline = ui.navigator.querySelector('.navigator-outline .symbol-list')
-      if (outline) showMarkdownOutline(card, outline)
+      if (outline) showReadingOutline(card, outline)
       revealReviewAnchor(card)
       return undefined
     })
@@ -2936,7 +2996,7 @@ function toggleDiff(card) {
     card.pendingReviewAnchor = null
     card.comparing = comparing
     if (comparing) {
-      card.markdownSource = true
+      card.showSource = true
       card.fileDiffScope ??= 'focus'
     } else {
       card.reviewComparison = false
@@ -2978,7 +3038,7 @@ function openComparison(card, comparison, file, change) {
       ...comparisonAriaLabels(card),
     })
     card.comparing = true
-    card.markdownSource = true
+    card.showSource = true
   }
   if (change) card.reviewFocus.revealChange(change)
   if (modeChanged && card.document && !card.documentFailed && !reloading) renderCurrentDocument(card)
@@ -3381,6 +3441,8 @@ function deactivate(card) {
   card.mediaPreview = null
   card.markdownPreview?.dispose()
   card.markdownPreview = null
+  card.htmlPreview?.dispose()
+  card.htmlPreview = null
   releaseEditor(card)
   card.document = null
   card.currentMedia = null

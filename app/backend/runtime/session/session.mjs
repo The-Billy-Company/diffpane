@@ -5,6 +5,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parentPort, workerData } from 'node:worker_threads'
 import { createDiagnostics } from '../../../shared/diagnostics/diagnostics.ts'
+import { htmlAssetType } from '../../../shared/documents/html-preview.ts'
 import { mediaType } from '../../../shared/documents/media-types.ts'
 import { countLines } from '../../../shared/documents/text-lines.ts'
 import { appError, attemptAsync, serializeAppError } from '../../../shared/recovery/app-errors.ts'
@@ -1093,6 +1094,24 @@ async function receive({ id, method, args }) {
       const file = await findFile(sessionString(args[0], 'file path'))
       const type = file ? mediaType(file.path) : null
       if (!file || file.submodule || !type) throw new Error('This media file is no longer available in this directory.')
+      value = { root: repository.root, path: file.path, type }
+    } else if (method === 'html-asset') {
+      const filename = sessionString(args[0], 'file path')
+      const type = htmlAssetType(filename)
+      if (!type) throw new Error('Unsupported HTML preview asset.')
+      // The watcher announces a new dependency before the inventory refresh
+      // finishes. Only wait on a miss, so edits to existing assets stay fast.
+      if (!catalogIndex.has(filename)) {
+        if (refreshing) await currentRefresh
+        if (inventoryDirty) await refresh()
+        if (catalogLoading) await catalogLoading
+      }
+      // Unlike explicit file opens, requests from embedded pages cannot fall
+      // back to probing ignored paths on disk.
+      await files()
+      const file = catalogIndex.get(filename)
+      if (!file || file.directory || file.submodule || file.ignored)
+        throw new Error('This asset is unavailable in this directory.')
       value = { root: repository.root, path: file.path, type }
     } else if (method === 'howmany-analyze') value = await howmany.analyze(args[0] === true)
     else if (method === 'howmany-file') {

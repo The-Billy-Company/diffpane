@@ -68,21 +68,24 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let mut paths = paths::Paths::new(&app)?;
     let entry = paths.entry();
     let startup = app.state::<Host>().startup.clone();
-    let server =
-        crate::media::MediaServer::start(&bridge::origin(&app), move |label, token, path| {
+    let server = crate::media::MediaServer::start(
+        &bridge::origin(&app),
+        move |kind, label, token, path| {
             let startup = startup.clone();
             async move {
                 let sidecar = startup_sidecar(&startup)?;
+                let method = match kind {
+                    crate::media::Resource::Media => "media.resolve",
+                    crate::media::Resource::Preview => "preview.resolve",
+                };
                 let response = sidecar
-                    .request(
-                        "media.resolve",
-                        vec![json!(label), json!(token), json!(path)],
-                    )
+                    .request(method, vec![json!(label), json!(token), json!(path)])
                     .await?;
                 serde_json::from_str(response.get())
                     .map_err(|error| format!("Invalid desktop response: {error}"))
             }
-        })?;
+        },
+    )?;
     paths.media_origin = Some(server.origin().to_owned());
     app.manage(server);
     tauri::async_runtime::spawn(async move {

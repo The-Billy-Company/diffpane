@@ -25,6 +25,8 @@ An agent's chat window doesn't always give you a way to browse the project. Open
 
 Run your agent as usual, then open Diffpane and choose your working tree. If you installed the shell launcher, run `dp` in your project folder. The file explorer shows the project, and the editor shows the full file. Files update when the agent saves changes, so you can follow along without reopening them.
 
+Markdown and HTML files open in **Preview**. Choose **Source** to edit. HTML previews run page scripts in a sandbox and refresh when the page or its local imports change. Open the folder containing all the assets so relative links can reach them. Hidden paths and Git-ignored files are excluded from local imports.
+
 Git changes are marked beside the line numbers. You can compare files against HEAD. Edit files yourself; edits save automatically.
 
 Click the branch name in the title bar to open **Git**. **Today** shows the live working tree and commits reachable from HEAD dated today in your local time. Choose **Compare day** to see the net committed changes, or compare the working tree against HEAD or the index. **History** shows branches and merge relationships. Select a commit, choose a parent for a merge, and open a file to inspect its line counts and jump between hunks on the Change map.

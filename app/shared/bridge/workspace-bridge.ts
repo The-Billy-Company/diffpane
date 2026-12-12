@@ -8,6 +8,7 @@ import type { ContentSearchRequest } from '../../backend/workspace/repository/co
 import type { BillyContractRequest } from '../billy/contracts.ts'
 import type { BillySetupAction } from '../billy/setup.ts'
 import type { DiagnosticEvent } from '../diagnostics/diagnostics.ts'
+import { isHtmlPreviewUrl } from '../documents/html-preview.ts'
 import type { Idea, IdeaChange } from '../ideas/ideas.ts'
 import type { FileMenuAction } from '../preferences/file-menu.ts'
 import type { WorkspaceDraft, WorkspaceSaveOptions } from '../preferences/saved-workspaces.ts'
@@ -230,6 +231,9 @@ export function createWorkspaceBridge(transport: DesktopTransport) {
     },
     reportDiagnostic: (event: DiagnosticEvent) => reportDiagnostic(event),
     media: (path: string) => invoke('media', isMedia, path),
+    htmlPreview: (path: string) => invoke('html-preview', isHtmlPreviewUrl, path),
+    onHtmlPreviewChange: (callback: (url: string) => void) => listen('html-preview-change', isHtmlPreviewUrl, callback),
+    closeHtmlPreview: (url: string) => invoke('close-html-preview', isVoid, url),
     refresh: () => invoke('refresh', isSnapshot),
     openFolder: () => invoke('open-folder', isBoolean),
     openFile: () => invoke('open-file', isBoolean),

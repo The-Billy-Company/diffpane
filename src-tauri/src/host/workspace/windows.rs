@@ -35,6 +35,8 @@ fn color(input: &str) -> Result<Color, String> {
 
 fn create(app: &AppHandle, label: String, options: Options) -> Result<(), String> {
     let origin = super::bridge::origin(app);
+    let preview_origin = app.state::<crate::media::MediaServer>().origin().to_owned();
+    let preview_window = label.clone();
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(options.title)
         .inner_size(options.width, options.height)
@@ -42,8 +44,10 @@ fn create(app: &AppHandle, label: String, options: Options) -> Result<(), String
         .background_color(color(&options.background_color)?)
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
-            // WebKit also applies this policy to the PDF preview's embedded frame.
-            super::bridge::workspace_url(&origin, url) || matches!(url.scheme(), "blob")
+            // WebKit also applies this policy to the PDF and HTML preview frames.
+            super::bridge::workspace_url(&origin, url)
+                || matches!(url.scheme(), "blob")
+                || crate::media::preview_url(&preview_origin, &preview_window, url)
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)

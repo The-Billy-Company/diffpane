@@ -1,0 +1,126 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Billy Company -->
+<meta charset="utf-8" />
+<script>
+  // This page runs only in the opaque, sandboxed frame. Keep all workspace markup
+  // and its scripts here, including parsing, so none can run in the editor.
+  ;(() => {
+    const root = location.origin + location.pathname.split('/').slice(0, 4).join('/') + '/'
+    const channel = new MessageChannel()
+    const port = channel.port1
+    parent.postMessage('diffpane-html', '*', [channel.port2])
+
+    function headings() {
+      return [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0, 500)
+    }
+    function outline() {
+      return headings().map(node => ({ level: Number(node.tagName[1]), title: node.textContent.trim().slice(0, 256) }))
+    }
+
+    // The HTTP path mirrors the project tree. Keep root-relative HTML imports
+    // under this preview's capability too, without rewriting script contents.
+    const rootRelative = /\b(?:src|href|poster)\s*=\s*['"]?\/(?!\/)/i
+    function parse(source) {
+      const page = new DOMParser().parseFromString(source, 'text/html')
+      if (!rootRelative.test(source)) return page
+      for (const element of page.querySelectorAll('[src],[href],[poster]')) {
+        for (const name of ['src', 'href', 'poster']) {
+          const value = element.getAttribute(name)
+          if (value?.startsWith('/') && !value.startsWith('//')) element.setAttribute(name, root + value.slice(1))
+        }
+      }
+      return page
+    }
+
+    // For static documents, edit text and inline styles in place. Check the
+    // whole tree before touching it so a structural change can be staged instead.
+    function patch(source) {
+      const next = parse(source)
+      if (next.scripts.length || next.compatMode !== document.compatMode) return false
+      const before = document.createTreeWalker(document.documentElement)
+      const after = next.createTreeWalker(next.documentElement)
+      const changes = []
+      let a = before.currentNode
+      let b = after.currentNode
+      while (a && b) {
+        if (a.nodeName !== b.nodeName || a.childNodes.length !== b.childNodes.length) return false
+        if (a.nodeType === Node.ELEMENT_NODE) {
+          const names = new Set([...a.getAttributeNames(), ...b.getAttributeNames()])
+          for (const name of names) {
+            const value = b.getAttribute(name)
+            if (a.getAttribute(name) === value) continue
+            if (name !== 'class' && name !== 'style') return false
+            changes.push([a, value, name])
+          }
+        } else if (a.nodeValue !== b.nodeValue) {
+          if (a.parentElement?.localName === 'style' && /@import|url\(/i.test(b.nodeValue)) return false
+          changes.push([a, b.nodeValue])
+        }
+        a = before.nextNode()
+        b = after.nextNode()
+      }
+      if (a || b) return false
+      for (const [node, value, name] of changes) {
+        if (!name) node.nodeValue = value
+        else if (value === null) node.removeAttribute(name)
+        else node.setAttribute(name, value)
+      }
+      return true
+    }
+
+    port.onmessage = ({ data }) => {
+      let source = data.source
+      if (rootRelative.test(source)) {
+        const page = parse(source)
+        source = (page.doctype ? '<!doctype html>' : '') + page.documentElement.outerHTML
+      }
+      document.open()
+      let position = data.position
+      let ready = false
+      function restore() {
+        if (position.anchor) document.getElementById(position.anchor)?.scrollIntoView()
+        else scrollTo({ left: position.x, top: position.y, behavior: 'instant' })
+      }
+
+      port.onmessage = ({ data }) => {
+        if (data.patch !== undefined) {
+          if (patch(data.patch)) port.postMessage({ patched: true, headings: outline() })
+          else port.postMessage({ reload: true })
+        } else if (data.position) {
+          position = data.position
+          restore()
+        } else if (data.heading !== undefined) headings()[data.heading]?.scrollIntoView()
+      }
+      addEventListener('scroll', () => {
+        if (ready) port.postMessage({ x: scrollX, y: scrollY })
+      })
+      function show() {
+        if (ready) return
+        restore()
+        ready = true
+        port.postMessage({
+          ready: true,
+          canPatch: !document.scripts.length,
+          headings: outline(),
+          x: scrollX,
+          y: scrollY,
+        })
+      }
+      // Bound the wait for remote resources, even if a CDN is offline.
+      const timeout = setTimeout(show, 2000)
+      addEventListener(
+        'load',
+        async () => {
+          await document.fonts.ready
+          requestAnimationFrame(() => {
+            clearTimeout(timeout)
+            show()
+          })
+        },
+        { once: true },
+      )
+      document.write(source)
+      document.close()
+    }
+  })()
+</script>

@@ -13,7 +13,7 @@ use std::{
 };
 
 use axum::{
-    Router,
+    Extension, Router,
     body::Body,
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
@@ -26,7 +26,13 @@ use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
 type MediaResolution = Pin<Box<dyn Future<Output = Result<MediaFile, String>> + Send>>;
-type MediaResolver = dyn Fn(String, String, String) -> MediaResolution + Send + Sync;
+type MediaResolver = dyn Fn(Resource, String, String, String) -> MediaResolution + Send + Sync;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Resource {
+    Media,
+    Preview,
+}
 
 #[derive(Deserialize)]
 pub(crate) struct MediaFile {
@@ -39,6 +45,7 @@ pub(crate) struct MediaFile {
 struct MediaState {
     authority: HeaderValue,
     app_origin: HeaderValue,
+    preview_policy: HeaderValue,
     resolve: Box<MediaResolver>,
 }
 
@@ -50,7 +57,7 @@ pub(crate) struct MediaServer {
 impl MediaServer {
     pub(crate) fn start<F, Fut>(app_origin: &str, resolve: F) -> io::Result<Self>
     where
-        F: Fn(String, String, String) -> Fut + Send + Sync + 'static,
+        F: Fn(Resource, String, String, String) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<MediaFile, String>> + Send + 'static,
     {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -60,10 +67,28 @@ impl MediaServer {
         let state = Arc::new(MediaState {
             authority: HeaderValue::try_from(authority).map_err(io::Error::other)?,
             app_origin: HeaderValue::try_from(app_origin).map_err(io::Error::other)?,
-            resolve: Box::new(move |window, token, path| Box::pin(resolve(window, token, path))),
+            preview_policy: HeaderValue::try_from(format!(
+                "sandbox allow-scripts; default-src 'none'; \
+                 script-src 'unsafe-inline' 'wasm-unsafe-eval' {origin} https: blob: data:; \
+                 style-src 'unsafe-inline' {origin} https: data:; \
+                 img-src {origin} https: blob: data:; font-src {origin} https: blob: data:; \
+                 media-src {origin} https: blob: data:; connect-src {origin} https: blob: data:; \
+                 worker-src blob:; form-action 'none'"
+            ))
+            .map_err(io::Error::other)?,
+            resolve: Box::new(move |kind, window, token, path| {
+                Box::pin(resolve(kind, window, token, path))
+            }),
         });
         let router = Router::new()
-            .route("/media/{window}/{token}/{file}", get(read_media))
+            .route(
+                "/media/{window}/{token}/{file}",
+                get(read_media).layer(Extension(Resource::Media)),
+            )
+            .route(
+                "/preview/{window}/{token}/{*file}",
+                get(read_media).layer(Extension(Resource::Preview)),
+            )
             .with_state(state);
         let server = async_runtime::spawn(async move {
             if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
@@ -78,6 +103,30 @@ impl MediaServer {
     }
 }
 
+pub(crate) fn preview_url(origin: &str, window: &str, url: &tauri::Url) -> bool {
+    if url.origin().ascii_serialization() != origin
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let Some((label, path)) = url
+        .path()
+        .strip_prefix("/preview/")
+        .and_then(|path| path.split_once('/'))
+    else {
+        return false;
+    };
+    let Some((token, file)) = path.split_once('/') else {
+        return false;
+    };
+    label == window
+        && uuid_token(token)
+        && file.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
+        })
+}
+
 impl Drop for MediaServer {
     fn drop(&mut self) {
         self.server.abort();
@@ -86,44 +135,80 @@ impl Drop for MediaServer {
 
 async fn read_media(
     State(state): State<Arc<MediaState>>,
+    Extension(kind): Extension<Resource>,
     Path((window, token, path)): Path<(String, String, String)>,
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
-    // Prevent DNS rebinding and exclude websites. Native WebKit media requests can omit Origin.
+    // A sandboxed HTML document has an opaque origin. Only the preview route
+    // accepts it, with a distinct token revoked when the frame closes.
+    let preview = kind == Resource::Preview;
+    let origin = headers.get(header::ORIGIN);
     if headers.get(header::HOST) != Some(&state.authority)
-        || headers
-            .get(header::ORIGIN)
-            .is_some_and(|origin| origin != state.app_origin)
+        || origin.is_some_and(|value| value != state.app_origin && !(preview && value == "null"))
         || !window.starts_with("workspace-")
         || !uuid_token(&token)
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let file = (state.resolve)(window, token, path)
+    let file = (state.resolve)(kind, window, token, path)
         .await
         .map_err(|_| StatusCode::FORBIDDEN)?;
+    let cors_origin = if preview && origin != Some(&state.app_origin) {
+        HeaderValue::from_static("null")
+    } else {
+        state.app_origin.clone()
+    };
+    let response = Response::builder()
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::REFERRER_POLICY, "no-referrer")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, cors_origin);
+    if preview && file.mime == "text/html" {
+        // Never send workspace HTML into an app-owned browsing context. Only
+        // this fixed frame loads over HTTP, with an independent sandbox policy.
+        const FRAME: &str = include_str!("../../../app/renderer/editor/html/frame.html");
+        return response
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(
+                header::CONTENT_SECURITY_POLICY,
+                state.preview_policy.clone(),
+            )
+            .header(header::CONTENT_LENGTH, FRAME.len())
+            .body(if method == Method::HEAD {
+                Body::empty()
+            } else {
+                Body::from(FRAME)
+            })
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+    }
     if !["audio/", "video/", "image/"]
         .iter()
         .any(|kind| file.mime.starts_with(kind))
+        && !(preview
+            && matches!(
+                file.mime.as_str(),
+                "text/javascript"
+                    | "text/css"
+                    | "application/json"
+                    | "application/wasm"
+                    | "font/woff"
+                    | "font/woff2"
+                    | "font/ttf"
+                    | "font/otf"
+                    | "text/vtt"
+            ))
     {
         return Err(StatusCode::FORBIDDEN);
     }
     let mime = HeaderValue::try_from(&file.mime).map_err(|_| StatusCode::FORBIDDEN)?;
-    let (mut descriptor, size) = files::open(file.root, file.path).await?;
-    let mut response = Response::builder()
+    let (mut descriptor, size) = files::open(file.root, file.path, preview).await?;
+    let mut response = response
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::REFERRER_POLICY, "no-referrer")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(
             header::CONTENT_SECURITY_POLICY,
             "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-        )
-        .header(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            state.app_origin.clone(),
         );
 
     let (start, length) = if let Some(range) = headers.get(header::RANGE) {

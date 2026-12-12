@@ -21,6 +21,7 @@ import { clipboard, dialog, shell, showError } from '../../../desktop/services/s
 import { colorHex } from '../../../shared/appearance/palette.ts'
 import { createDiagnostics, parseDiagnostic } from '../../../shared/diagnostics/diagnostics.ts'
 import { rendererOperations } from '../../../shared/diagnostics/renderer-operations.ts'
+import { isHtmlPreviewUrl } from '../../../shared/documents/html-preview.ts'
 import { fileMenuLabels, isFileMenuAction } from '../../../shared/preferences/file-menu.ts'
 import { effectiveBinding, isShortcutAction, shortcuts } from '../../../shared/preferences/shortcuts.ts'
 import { appError, attempt, attemptAsync, serializeAppError } from '../../../shared/recovery/app-errors.ts'
@@ -57,6 +58,7 @@ import { startDesktopMetrics } from '../diagnostics/desktop-metrics.ts'
 import { createDiagnosticLog } from '../diagnostics/diagnostic-log.ts'
 import { createTerminalDock, dispatchTerminalInvoke, dispatchTerminalSend } from '../terminal/dock.ts'
 import { pickNativePaths } from './open-picker.ts'
+import { PreviewAssets } from './preview-assets.ts'
 import { installWorkspaceMenu } from './workspace-menu.ts'
 import { WorkspaceWindows } from './workspace-windows.ts'
 
@@ -99,6 +101,8 @@ const agentThreads = new WeakMap()
 const rendererNavigationStarts = new WeakMap()
 /** @type {Map<string, WindowSession>} */
 const mediaSessions = new Map()
+/** @type {Map<string, {session: WindowSession, path: string, url: string, assets: PreviewAssets}>} */
+const htmlPreviews = new Map()
 /** @type {Map<string, Promise<unknown>>} */
 const fileChanges = new Map()
 let nextRequest = 0
@@ -489,8 +493,15 @@ function createWindow(directory = null, { initialFile, initialLine } = {}) {
           message.event === 'language-event' ||
           message.event === 'howmany-event' ||
           message.event === 'paths')
-      )
+      ) {
         send(session.contents, message.event, value)
+        if (message.event === 'paths' || message.event === 'change') {
+          for (const preview of htmlPreviews.values()) {
+            if (preview.session === session && preview.assets.changed(message.event, value))
+              send(session.contents, 'html-preview-change', preview.url)
+          }
+        }
+      }
     } else if ('id' in message && typeof message.id === 'number') {
       const request = requests.get(message.id)
       if (request) {
@@ -696,6 +707,7 @@ function createWindow(directory = null, { initialFile, initialLine } = {}) {
     },
     stop() {
       if (this.stopping) return this.stopping
+      releaseHtmlPreviews(this)
       resetBillyReview(this)
       this.claude.reset()
       this.stopping = (async () => {
@@ -796,6 +808,7 @@ function createWindow(directory = null, { initialFile, initialLine } = {}) {
     runBackground('close-workspace', () => session.stop())
   })
   function detachRenderer() {
+    releaseHtmlPreviews(session)
     resetBillyReview(session)
     const wasReady = session.rendererReady
     session.rendererReady = false
@@ -983,6 +996,43 @@ handleHost('media.resolve', async (label, token, filePath) => {
     return null
   const result = await attemptAsync(() => session.call('media', [filePath]))
   return result.ok ? workspaceMedia(result.value) : null
+})
+
+/** @param {WindowSession} session @param {string} [url] */
+function releaseHtmlPreviews(session, url) {
+  for (const [token, preview] of htmlPreviews)
+    if (preview.session === session && (url === undefined || preview.url === url)) htmlPreviews.delete(token)
+}
+
+handle('html-preview', (session, _event, filePath) => {
+  if (!session.directory || session.stopping || typeof filePath !== 'string')
+    throw new Error('Open a workspace HTML file first.')
+  const token = randomUUID()
+  const encoded = filePath.split('/').map(encodeURIComponent).join('/')
+  const url = `${mediaOrigin}/preview/workspace-${session.contents.id}/${token}/${encoded}`
+  if (!isHtmlPreviewUrl(url)) throw new Error('Invalid HTML preview path.')
+  htmlPreviews.set(token, { session, path: filePath, url, assets: new PreviewAssets() })
+  return url
+})
+
+handle('close-html-preview', (session, _event, url) => {
+  if (typeof url === 'string') releaseHtmlPreviews(session, url)
+})
+
+handleHost('preview.resolve', async (label, token, filePath) => {
+  if (typeof token !== 'string' || typeof filePath !== 'string') return null
+  const preview = htmlPreviews.get(token)
+  if (!preview || label !== `workspace-${preview.session.contents.id}` || preview.session.contents.isDestroyed())
+    return null
+  // The native host serves its built-in frame for this exact path. It never
+  // reads an HTML document off disk, including the previewed file itself.
+  if (filePath === preview.path) {
+    preview.assets.beginPage()
+    return { type: 'text/html', path: filePath, root: '' }
+  }
+  preview.assets.request(filePath)
+  const result = await attemptAsync(() => preview.session.call('html-asset', [filePath]))
+  return result.ok && htmlPreviews.has(token) ? workspaceMedia(result.value) : null
 })
 
 /** @type {Record<string, (session: WindowSession, input: unknown) => unknown>} */

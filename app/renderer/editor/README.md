@@ -13,4 +13,5 @@ The workspace connects Monaco and the reading views to content and events from t
 - [Highlighting](highlighting/README.md) — Grammar loading, file associations, and editor themes.
 - [Languages](languages/README.md) — Language server features exposed through Monaco.
 - [Documents](documents/README.md) — Native media, bounded text, and hexadecimal previews.
+- [HTML](html/html-preview.ts) — Updates static text and styles in place. For scripts, imports, and structural edits, the current page stays visible while the [sandboxed frame](html/frame.html) loads and restores the scroll position.
 - [Markdown](markdown/README.md) — Markdown reading view, project links, and diagrams.

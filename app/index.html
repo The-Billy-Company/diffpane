@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: http://127.0.0.1:*; media-src blob: http://127.0.0.1:*; frame-src blob:; object-src 'none'; connect-src 'self' ipc: http://ipc.localhost"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: http://127.0.0.1:*; media-src blob: http://127.0.0.1:*; frame-src blob: http://127.0.0.1:*/preview/; object-src 'none'; connect-src 'self' ipc: http://ipc.localhost"
     />
     <title>Diffpane</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/img/favicons/favicon-32.png" />

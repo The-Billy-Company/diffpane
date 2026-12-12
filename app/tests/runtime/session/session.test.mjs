@@ -215,6 +215,38 @@ const injectedWatchSetup = `
       });
     `
 
+test('HTML assets require a visible web file inside the opened folder inventory', async t => {
+  const repo = await fixture(t, { fileCount: 1, scope: 'src', setup: injectedWatchSetup })
+  await Promise.all([
+    repo.write('.gitignore', 'private.json\n'),
+    repo.write('src/private.json', '{}'),
+    repo.write('src/.config.json', '{}'),
+    repo.write('src/space # 雪.mjs', 'export default 1'),
+    repo.write('src/other.html', '<p>Hello</p>'),
+    repo.write('outside.css', 'body {}'),
+  ])
+  const inventory = await repo.call('files-delta', null)
+  assert.ok(inventory.files.some(file => file.path === 'src/private.json' && file.ignored))
+  assert.deepEqual(await repo.call('html-asset', 'src/space # 雪.mjs'), {
+    path: 'src/space # 雪.mjs',
+    type: 'text/javascript',
+    root: await realpath(repo.root),
+  })
+  await repo.write('src/new.css', 'body {}')
+  repo.emit([{ type: 'create', path: 'src/new.css' }])
+  assert.equal((await repo.call('html-asset', 'src/new.css')).type, 'text/css')
+  await Promise.all(
+    [
+      'src/private.json',
+      'src/.config.json',
+      'src/file0.txt',
+      'src/other.html',
+      'outside.css',
+      'src/../outside.css',
+    ].map(filename => assert.rejects(repo.call('html-asset', filename), /unsupported|unavailable/iu)),
+  )
+})
+
 test.for([true, false])(
   'ordinary folder sessions support editing and inventory updates (Git available: %s)',
   async (gitAvailable, t) => {

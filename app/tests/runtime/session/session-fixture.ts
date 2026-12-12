@@ -127,11 +127,16 @@ function isNull(value: unknown): value is null {
   return value === null
 }
 
+function isAsset(value: unknown): value is { root: string; path: string; type: string } {
+  return isSessionRecord(value) && isString(value.root) && isString(value.path) && isString(value.type)
+}
+
 const RESPONSE_VALIDATORS = {
   snapshot: isWorkspaceSnapshot,
   refresh: isWorkspaceSnapshot,
   'capture-checkpoint': isWorkspaceSnapshot,
   document: isTestedDocument,
+  'html-asset': isAsset,
   files: isInventory,
   'files-delta': isInventoryUpdate,
   performance: isPerformance,

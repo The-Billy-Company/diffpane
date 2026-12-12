@@ -611,6 +611,39 @@ button svg,
   opacity: 0.35;
   content: '';
 }
+.reading-toggle {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.reading-toggle button {
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  padding: 3px 10px;
+}
+.reading-toggle button:hover:not([aria-pressed='true']) {
+  background: var(--hover);
+  color: var(--text);
+}
+.reading-toggle button[aria-pressed='true'] {
+  border-color: var(--control-border);
+  color: var(--accent);
+  background: var(--selection);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reading-toggle button {
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
+  }
+}
 .file-card[data-review-scope] {
   .file-header {
     flex-wrap: wrap;
@@ -637,18 +670,18 @@ button svg,
     color: var(--text);
   }
 
-  .markdown-toggle {
+  .reading-toggle {
     margin-inline-start: 0;
     padding: 0;
     background: transparent;
   }
 
-  .markdown-toggle button {
+  .reading-toggle button {
     min-height: 24px;
     padding: 2px 6px;
   }
 
-  .markdown-toggle button[aria-pressed='true'] {
+  .reading-toggle button[aria-pressed='true'] {
     border-color: transparent;
     background: var(--surface-inset);
     color: var(--text);
@@ -1242,12 +1275,12 @@ button svg,
   .file-header {
     column-gap: 4px;
   }
-  .file-header:has(.markdown-toggle:not([hidden]), .review-hunk-bar:not([hidden]), .edit-activity:not([hidden])) {
+  .file-header:has(.reading-toggle:not([hidden]), .review-hunk-bar:not([hidden]), .edit-activity:not([hidden])) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     row-gap: 3px;
   }
-  .file-header:has(.markdown-toggle:not([hidden]), .review-hunk-bar:not([hidden]), .edit-activity:not([hidden]))
+  .file-header:has(.reading-toggle:not([hidden]), .review-hunk-bar:not([hidden]), .edit-activity:not([hidden]))
     .file-actions {
     grid-column: 1 / -1;
     justify-content: end;

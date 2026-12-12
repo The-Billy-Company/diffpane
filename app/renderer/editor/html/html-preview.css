@@ -1,0 +1,17 @@
+/* Copyright (c) 2026 The Billy Company */
+.html-preview,
+.html-preview iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.html-preview iframe {
+  border: 0;
+  background: white;
+  color-scheme: light;
+}
+.html-preview iframe[inert] {
+  pointer-events: none;
+  opacity: 0;
+}

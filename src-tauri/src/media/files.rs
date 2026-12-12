@@ -10,7 +10,11 @@ use tokio::{
     io::AsyncSeekExt,
 };
 
-pub(super) async fn open(root: PathBuf, path: PathBuf) -> Result<(File, u64), StatusCode> {
+pub(super) async fn open(
+    root: PathBuf,
+    path: PathBuf,
+    preview: bool,
+) -> Result<(File, u64), StatusCode> {
     if path.as_os_str().is_empty()
         || !path
             .components()
@@ -23,8 +27,10 @@ pub(super) async fn open(root: PathBuf, path: PathBuf) -> Result<(File, u64), St
     let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) else {
         return Err(StatusCode::FORBIDDEN);
     };
-    let parent = fs::canonicalize(parent).await.map_err(path_error)?;
-    if !parent.starts_with(&root) {
+    let resolved = fs::canonicalize(parent).await.map_err(path_error)?;
+    // Preview scripts cannot use a directory symlink to reach an ignored file
+    // or a different part of a repository opened at a subdirectory.
+    if !resolved.starts_with(&root) || (preview && parent != resolved) {
         return Err(StatusCode::FORBIDDEN);
     }
     let mut options = OpenOptions::new();
@@ -33,7 +39,10 @@ pub(super) async fn open(root: PathBuf, path: PathBuf) -> Result<(File, u64), St
     options.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
     #[cfg(all(unix, not(target_os = "macos")))]
     options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let file = options.open(parent.join(name)).await.map_err(path_error)?;
+    let file = options
+        .open(resolved.join(name))
+        .await
+        .map_err(path_error)?;
     let metadata = file.metadata().await.map_err(path_error)?;
     if !metadata.is_file() {
         return Err(StatusCode::FORBIDDEN);
