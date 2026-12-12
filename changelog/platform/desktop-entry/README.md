@@ -14,3 +14,4 @@ These fragments record how users recognize and open Diffpane from a terminal, th
 - [Terminal shortcut](terminal-shortcut.added). Open the current project with `dp`.
 - [Window shortcuts](window-shortcuts.changed). Assign the standard new-window and folder-picker bindings.
 - [Ordinary folders](ordinary-folders.fixed). Browse and edit folders without Git, showing Git controls only for repositories.
+- [Box updates](box-replacement.fixed). Point the historical package name to the native app.

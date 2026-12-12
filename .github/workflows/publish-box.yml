@@ -18,7 +18,7 @@ concurrency:
 
 env:
   BOX_REGISTRY: https://box.billylives.com
-  BOX_VERSION: 0.3.0
+  BOX_VERSION: 1.1.2
   DIFFPANE_SIGNING_REQUIREMENT: 'anchor apple generic and identifier "com.diffpane.app" and certificate leaf[subject.OU] = "Y33HK6N24V"'
 
 jobs:
@@ -94,6 +94,7 @@ jobs:
 
           box --json pack --dry-run | jq -e --arg version "$version" '
             .manifest | .id == "diffpane-app" and .kind == "application" and .version == $version
+              and .applications["macos-aarch64"].replaces == "diffpane"
           '
           echo "DIFFPANE_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
 
@@ -102,7 +103,9 @@ jobs:
         env:
           BOX_REGISTRY_TOKEN: ${{ secrets.BOX_REGISTRY_TOKEN }}
           BOX_REGISTRY_READ_TOKEN: ${{ secrets.BOX_REGISTRY_READ_TOKEN }}
-        run: box ci publish --registry "$BOX_REGISTRY"
+        run: |
+          box ci publish --registry "$BOX_REGISTRY" --source-commit "$GITHUB_SHA" \
+            --ci-run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
       - name: Verify the installed app from Box
         if: steps.credentials.outputs.ready == 'true'
@@ -110,7 +113,10 @@ jobs:
           BOX_REGISTRY_READ_TOKEN: ${{ secrets.BOX_REGISTRY_READ_TOKEN }}
         run: |
           home="$RUNNER_TEMP/diffpane-box-home"
-          box --home "$home" --state "$RUNNER_TEMP/diffpane-box-state" \
-            --catalog "$BOX_REGISTRY/catalog.json" unpack "diffpane-app@$DIFFPANE_RELEASE_VERSION"
+          options=(--home "$home" --state "$RUNNER_TEMP/diffpane-box-state" --catalog "$BOX_REGISTRY/catalog.json")
+          box "${options[@]}" --refresh --json plan diffpane | jq -e --arg version "$DIFFPANE_RELEASE_VERSION" '
+            .plan.package | .id == "diffpane-app" and .kind == "application" and .version == $version
+          '
+          box "${options[@]}" unpack "diffpane-app@$DIFFPANE_RELEASE_VERSION"
           codesign --verify --deep --strict -R="$DIFFPANE_SIGNING_REQUIREMENT" "$home/Applications/Diffpane.app"
           xcrun stapler validate "$home/Applications/Diffpane.app"

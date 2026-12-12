@@ -72,9 +72,9 @@ Diffpane calls Claude Haiku directly. Your prompts, context references, and the 
 
 Diffpane supports macOS Ventura 13.0 or later.
 
-With a Box build that defaults to the system Applications folder, run `box unpack diffpane-app` and open
-`/Applications/Diffpane.app`. Box manages updates and removal under the `diffpane-app` ID. Box 0.3.0 installs the
-bundle in `~/Applications`.
+Run `box unpack diffpane-app` and open `/Applications/Diffpane.app`. Use `box update diffpane-app` to update the desktop app.
+If an older Box client reports that `diffpane` 1.1.1 is current, it is checking the historical CLI package.
+Run `box self-update` to get the latest Box runtime.
 
 ## Build from source
 
