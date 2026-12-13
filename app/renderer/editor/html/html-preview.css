@@ -11,7 +11,7 @@
   background: white;
   color-scheme: light;
 }
-.html-preview iframe[inert] {
-  pointer-events: none;
+.html-preview iframe[aria-hidden='true'] {
+  z-index: -1;
   opacity: 0;
 }

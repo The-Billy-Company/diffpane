@@ -14,3 +14,4 @@ These changes cover the file viewer, visual comparison controls, supported previ
 - [Text and media previews](10-text-and-media-previews.added). Decode text and present media or hexadecimal previews.
 - [Appearance settings](appearance-settings.added). Choose theme, diff layout and editor typography.
 - [Live HTML previews](html-preview.added). Render pages and follow changes to their local imports.
+- [HTML scrolling](html-scrolling.fixed). Keep wheel and trackpad scrolling available when a preview opens or refreshes.

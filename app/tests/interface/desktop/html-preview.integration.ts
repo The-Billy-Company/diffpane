@@ -18,7 +18,7 @@ const css = path.join(folder, 'site style.css')
 const nestedCss = path.join(folder, 'theme.css')
 const dependency = path.join(folder, 'pages', 'scripts', 'message.js')
 const origin = 'http://127.0.0.1:49152'
-const active = '.html-preview iframe[title="HTML preview"]:not([inert])'
+const active = '.html-preview iframe[title="HTML preview"]:not([aria-hidden])'
 
 function writeHtml(number: number) {
   writeFileSync(
@@ -75,6 +75,16 @@ async function checkPreview(page: Page) {
   const heading = frame.locator('h1')
   const loaded = (text: string) => frame.getByText(text, { exact: true }).waitFor({ state: 'visible' })
   const position = () => heading.evaluate(() => globalThis.scrollY)
+  // Use actual input. scrollTo bypasses WebKit's hit testing of the staged iframe.
+  async function wheel(delta: number, expected: number) {
+    const preview = await page.locator(active).elementHandle()
+    const bounds = await preview.boundingBox()
+    const content = await preview.contentFrame()
+    assert.ok(bounds && content)
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.wheel(0, delta)
+    await content.waitForFunction(y => globalThis.scrollY === y, expected, { timeout: 2500 })
+  }
   await loaded('Revision 0')
   await loaded('Module A + JSON')
   assert.deepEqual(
@@ -87,8 +97,7 @@ async function checkPreview(page: Page) {
   )
   assert.equal(await frame.getByAltText('Logo').evaluate(node => node.getBoundingClientRect().width), 31)
   assert.equal(await frame.locator('#changed').isVisible(), false)
-  await heading.evaluate(() => globalThis.scrollTo(0, 420))
-  assert.equal(await position(), 420)
+  await wheel(420, 420)
 
   // Check every paint through an edit burst and two dependent file changes.
   const monitor = await page.evaluateHandle(selector => {
@@ -124,14 +133,19 @@ async function checkPreview(page: Page) {
   await loaded('Module A + JSON')
   assert.equal(await position(), 420, 'HTML edits keep the scroll position')
 
+  // Scroll the current page while the replacement is waiting for its stylesheet.
+  const refreshing = page.waitForRequest('**/site%20style.css')
   writeFileSync(nestedCss, '#changed { display: block }')
+  await refreshing
+  await wheel(120, 540)
   await loaded('New style')
-  assert.equal(await position(), 420, 'Stylesheet updates keep the scroll position')
+  assert.equal(await position(), 540, 'Stylesheet updates keep the latest scroll position')
   writeFileSync(dependency, "export const message = 'Module B'")
   await loaded('Module B + JSON')
-  assert.equal(await position(), 420, 'Nested module updates keep the scroll position')
+  assert.equal(await position(), 540, 'Nested module updates keep the scroll position')
   assert.equal(await monitor.evaluate(stop => stop()), 0, 'The preview stays visible while edits load')
   await monitor.dispose()
+  await wheel(-300, 240)
 
   const current = await heading.elementHandle()
   writeFileSync(path.join(folder, 'unrelated.txt'), 'Changed elsewhere')
@@ -146,6 +160,7 @@ async function checkPreview(page: Page) {
   await card.getByRole('button', { name: 'Preview', exact: true }).click()
   await loaded(`Revision ${revisions}`)
   await loaded('Module B + JSON')
+  await wheel(120, 360)
   const previewUrl = await page.locator(active).getAttribute('src')
   assert.ok(previewUrl)
   await navigator.locator('[data-path="unrelated.txt"]').click()

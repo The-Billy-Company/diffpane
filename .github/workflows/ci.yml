@@ -36,6 +36,7 @@ jobs:
       - run: pnpm exec playwright install webkit
       - run: pnpm run setup:howmany
       - run: pnpm run verify
+      - run: node app/tests/interface/desktop/html-preview.integration.ts
       - run: node app/tests/interface/assistant/agent-threads.integration.ts
       - name: Smoke test the macOS installer
         env:

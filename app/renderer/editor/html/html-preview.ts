@@ -42,7 +42,10 @@ export function showHtmlPreview(host: HTMLElement, text: string, options: Previe
     element.title = 'HTML preview'
     element.sandbox.add('allow-scripts')
     element.referrerPolicy = 'no-referrer'
-    element.inert = true
+    // WebKit can miss wheel input after an inert iframe becomes interactive.
+    // Stage behind the current page and keep the new frame out of the tab order.
+    element.setAttribute('aria-hidden', 'true')
+    element.tabIndex = -1
     element.src = options.url
     pending = { element }
     root.append(element)
@@ -88,7 +91,8 @@ export function showHtmlPreview(host: HTMLElement, text: string, options: Previe
       current = frame
       pending = undefined
       frame.canPatch = data.canPatch === true
-      frame.element.inert = false
+      frame.element.removeAttribute('aria-hidden')
+      frame.element.removeAttribute('tabindex')
     }
     if (ready || (frame === current && !pending && data.patched === true)) {
       clearTimeout(timeout)
