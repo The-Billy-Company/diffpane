@@ -5,9 +5,20 @@ doc_radar:
       contains: ['branding/desktop', 'branding/public/img', 'apple-touch-icon.png', 'favicons']
 ---
 
-# Diffpane icons
+# Branding & Icons
 
-- [Desktop](desktop/README.md) owns the master artwork and the macOS package icon.
-- [`public/img/`](public/img/) contains the generated window icon and Apple touch icon. [`public/img/favicons/`](public/img/favicons/) holds the browser favicon variants.
+`branding/` holds Diffpane's single master icon artwork and every macOS and browser icon derived from it. Update the 1024 × 1024 master and regenerate rather than editing output assets by hand.
 
-Run `pnpm run build:icons` on macOS to regenerate the browser and desktop icons from the master artwork. The [icon writer](../app/tooling/icons/README.md) owns the output sizes and formats.
+| Folder                                         | Contents                                                                                       |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [`desktop/`](desktop/README.md)                | Master 1024 × 1024 artwork (`diffpane.png`) and the generated macOS app icon (`diffpane.icns`) |
+| [`public/img/`](public/img/)                   | Generated 512 × 512 window/README mark (`diffpane.png`) and 180 × 180 `apple-touch-icon.png`   |
+| [`public/img/favicons/`](public/img/favicons/) | Generated 16, 32, and 48 px PNG favicons and multi-size `favicon.ico`                          |
+
+## Regenerate icons
+
+Run from the repository root on macOS (uses `sips` and `iconutil` via the [icon generator](../app/tooling/icons/README.md)):
+
+```sh
+pnpm run build:icons
+```

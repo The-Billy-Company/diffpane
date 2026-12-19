@@ -7,12 +7,27 @@ doc_radar:
 
 # Application
 
-The application tree contains the code that ships and the tooling and tests that build it. `index.html` is the renderer's HTML entry point. `tsconfig.json` sets the shared TypeScript and checked JavaScript rules.
+`app/` holds everything in Diffpane written in TypeScript and JavaScript: the Node.js workspace service, the WebKit UI, the typed contracts between them, the build tooling, and the test suite. The native macOS shell that hosts these WebViews and spawns the backend lives in [`src-tauri/`](../src-tauri/README.md).
 
-- [Workspace service](backend/README.md) owns repository sessions and persistent state. The [Tauri host](../src-tauri/README.md) owns native windows and desktop integration.
-- [Renderer](renderer/README.md) owns the workspace interface and editor.
-- [Shared contracts](shared/README.md) owns the types and small operations used on both sides of IPC.
-- [Tooling](tooling/README.md) owns development, builds, packaging, and dependency pins.
-- [Tests](tests/README.md) indexes the automated checks by concern.
+Two HTML entry points sit at the root alongside [`tsconfig.json`](tsconfig.json), which enforces strict TypeScript and checked JavaScript (`"checkJs": true`) across the whole tree:
 
-Run `pnpm run dev .` from the repository root to open this working tree, or `pnpm run verify` to run the full verification suite.
+- [`index.html`](index.html) — Workspace WebView shell, loading the main UI under a strict Content Security Policy.
+- [`terminal.html`](terminal.html) — Isolated child WebView for the docked shell, with its own locked-down CSP and multi-line paste confirmation dialog.
+
+| Folder                            | Contents                                                                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`backend/`](backend/README.md)   | Single Node.js workspace service: Git snapshots, file watching, session and diff workers, encrypted SQLite state, LSPs, HowMany, and The Creature |
+| [`renderer/`](renderer/README.md) | WebKit workspace UI: virtualized explorer, Monaco editor, CodeMirror Ideas notebook, Markdown/media previews, review queue, and docked terminal   |
+| [`shared/`](shared/README.md)     | Typed IPC contracts, runtime boundary validators, OKLCH appearance tokens, and pure operations shared by backend, renderer, and tests             |
+| [`tooling/`](tooling/README.md)   | Dev launchers, macOS packaging and signing, icon generation, syntax grammar catalog, lint profiles, and copyright checks                          |
+| [`tests/`](tests/README.md)       | Vite+ test suites covering interface, runtime, and tooling boundaries                                                                             |
+
+## Common commands
+
+Run from the repository root:
+
+```sh
+pnpm run dev .       # open this repository in Diffpane from source
+pnpm test            # run the Vite+ test suite
+pnpm run verify      # check formatting, lint, types, tests, bundle, and Rust tests
+```

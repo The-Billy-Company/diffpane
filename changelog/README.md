@@ -7,12 +7,22 @@ doc_radar:
 
 # Changelog
 
-Each fragment records a shipped change. File names use a descriptive kebab-case slug with an `.added`, `.changed`, `.fixed`, or `.performance` suffix. Older fragments carry their original numeric ID as a two-digit prefix. The IDs trace historical fragments and can recur across categories.
+`changelog/` records shipped work as one small fragment per change, grouped by area so parallel work does not collide on a single changelog file.
 
-- [Workspace](workspace/README.md). Explorer, search, review and notebook changes.
-- [Editor](editor/README.md). Rendering, editing and resource use.
-- [Platform](platform/README.md). Desktop launch, recovery and local preferences.
-- [Integrations](integrations/README.md). Language tooling and HowMany analysis.
-- [Development](development/README.md). Build tooling and performance coverage.
+Each fragment uses a descriptive kebab-case filename with an `.added`, `.changed`, `.fixed`, or `.performance` suffix. Older fragments keep a two-digit numeric prefix from their original IDs, which can recur across categories.
 
-Run `pnpm run test:docs` from the repository root to validate the documentation assertions.
+| Folder                                    | Covers                                                                                       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [`workspace/`](workspace/README.md)       | Explorer, file and content search, review queue, checkpoints, notes, Ideas, and The Creature |
+| [`editor/`](editor/README.md)             | Rendering, autosave, live updates, Markdown, previews, and memory/worker performance         |
+| [`platform/`](platform/README.md)         | Launchers, window shortcuts, startup/shutdown lifecycle, recovery, and encrypted local state |
+| [`integrations/`](integrations/README.md) | Language servers, syntax grammars, and HowMany analysis                                      |
+| [`development/`](development/README.md)   | Vite+ toolchain and load-testing/IPC delta work                                              |
+
+## Validate documentation
+
+Run from the repository root to verify `doc_radar` assertions across the changelog and READMEs:
+
+```sh
+pnpm run test:docs
+```
